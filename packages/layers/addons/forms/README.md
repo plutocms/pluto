@@ -204,8 +204,14 @@ registerFormStore({
 })
 ```
 
-A registered store wins over `plutoForms.storage`. The test helper `describeFormStoreContract`
-(`test/store-contract.ts`) checks the behavior that every store needs.
+A registered store wins over `plutoForms.storage`. The Vitest helper `describeFormStoreContract`
+checks the behavior that every store needs. Run it on your store:
+
+```ts
+import { describeFormStoreContract } from '@plutocms/forms/testing/store-contract'
+
+describeFormStoreContract('my store', () => createMyStore())
+```
 
 ## Retention
 
