@@ -1,6 +1,6 @@
 # @plutocms/wordpress
 
-A command line tool for [Pluto](https://pluto.vulmix.dev). It imports the Elementor landing pages, the menus and the footer of a
+A command line tool for [Pluto](https://pluto.vulmix.dev). It imports the Elementor landing pages, the menus, the footer and the forms of a
 WordPress site into a Pluto Git CMS project. Each page becomes a Pluto page that is made of the
 blocks of [`@plutocms/blocks`](../../layers/addons/blocks/README.md).
 
@@ -10,6 +10,8 @@ Version 1 does these things:
 - It turns each Elementor page into `content/pages/<path>.md`.
 - It turns each WordPress menu into `content/menus/<handle>.md`. The primary menu is `main`.
 - It turns the Elementor footer into `content/areas/footer.md`.
+- It turns each Contact Form 7 form and each Elementor form into `content/forms/<handle>.md`, and puts a
+  form block in the page where the form was.
 - It builds the theme of the site (colors and fonts) from the Elementor kit.
 - It downloads the images into the media library of the project.
 - It writes a report of what it changed, rounded or could not import.
@@ -51,6 +53,7 @@ Start with `--dry-run`. Read the report. Then run it again without the option.
 content/pages/<path>.md         one file for each page (about/team for a child page)
 content/menus/<handle>.md       one file for each menu (main, quick-links)
 content/areas/footer.md         the footer, as blocks
+content/forms/<handle>.md       one file for each form (contact-form-1, quote-request)
 content/media/<id>.md           one record for each image
 public/media/<yyyy>/<mm>/<file> the image files
 pluto-import/theme.json         the theme, from the kit
@@ -79,7 +82,8 @@ export default defineAppConfig({
 
 Your project needs the page type (`plutoPages`), the menu and area types (`plutoMenus` and `plutoAreas`, for the
 menus and the footer) and `@plutocms/blocks`. See the
-[blocks layer](../../layers/addons/blocks/README.md).
+[blocks layer](../../layers/addons/blocks/README.md). For the forms it needs `@plutocms/forms` on the Git CMS (or
+`@plutocms/supabase-forms` on Supabase).
 
 ## What it maps
 
@@ -103,7 +107,9 @@ menus and the footer) and `@plutocms/blocks`. See the
 | navigation menu                        | `block-icon-list` of the top-level items of its menu       |
 | site logo, site title                  | `block-image`, `block-heading`                             |
 | copyright (Header Footer Elementor)    | `block-text`                                               |
-| shortcode, and any other widget        | a placeholder text block, and a line in the report         |
+| form (Elementor Pro)                   | `pluto-form`, with a form file for the fields             |
+| shortcode of Contact Form 7            | `pluto-form`                                              |
+| any other shortcode or widget          | a placeholder text block, and a line in the report         |
 
 Font Awesome icons become Lucide icons. Colors from the kit become tokens (`primary`, `secondary`,
 `text`, `accent`). A literal color stays exact. Sizes round to the scale of the blocks. Tablet and
@@ -137,9 +143,30 @@ menu keeps its name as the handle (`Quick Links` is `quick-links`).
 **The header** is not imported. A header layout is the job of the template. The report says which menu its
 navigation widget uses, and lists its other widgets.
 
+## Forms
+
+Each Contact Form 7 form (a `wpcf7_contact_form` post) and each Elementor Pro form widget becomes
+`content/forms/<handle>.md`. The body is the field blocks of `@plutocms/forms` (`form-input`, `form-textarea`,
+`form-select`, `form-radio`, `form-checkbox`, `form-consent`, `form-hidden`, `form-submit`). The frontmatter has the
+title, the handle, the recipients, the subject and the success message of the old form, and the WordPress id or source
+for a re-run.
+
+- A Contact Form 7 tag keeps its type, its star (required), its placeholder, its limits and its options. The label comes
+  from the `<label>` around the tag, else the text before it, else the name. A checkbox group becomes one checkbox for
+  each option, because Pluto has no multi-choice field. A file field, a captcha, a quiz and an add-on tag are dropped:
+  the spam protection of Pluto is built in.
+- An Elementor form keeps its fields, its half width, its button text, its email, its success message and its
+  redirect. Uploads, a password, a step, a reCAPTCHA and a honeypot are dropped.
+- A mail-tag as the recipient (`[_site_admin_email]`) cannot become an address. The form has no recipients, and the
+  report asks you to set them in the admin.
+- Where the form was, the page has `::pluto-form{form="<handle>"}`. A paragraph of a text that is only
+  `[contact-form-7 ...]` splits the text: the text before and after stay, and the form sits between them. A form that
+  is not in the export keeps a placeholder.
+- WPForms and Ninja Forms are listed in the report, not imported.
+
 ## What it does not do yet
 
-- It does not import headers, forms, redirects, posts or users. It lists the headers and the templates in the
+- It does not import headers, redirects, posts or users. It lists the headers and the templates in the
   report.
 - It does not import pages that are not built with Elementor.
 - It does not strip the metadata of an image. Core strips it when a person uploads a file.

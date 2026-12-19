@@ -47,6 +47,20 @@ export interface AreaResult {
   report: PageReport
 }
 
+export interface FormResult {
+  handle: string
+  title: string
+  kind: string
+  source: string
+  wordpressId?: number
+  action: WriteAction
+  reason?: string
+  fields: number
+  recipients?: string
+  recipientsNote?: string
+  notes: string[]
+}
+
 export interface HeaderSummary {
   title: string
   source: string
@@ -80,6 +94,7 @@ export interface ReportInput {
   fonts: FontUse[]
   menus: MenusReport
   footer?: AreaResult
+  forms: FormResult[]
   headers: HeaderSummary[]
 }
 
@@ -168,11 +183,18 @@ function summaryLines(input: ReportInput): string[] {
       : input.footer.action
     : 'none found'
 
+  const forms = input.forms.filter(
+    (form) => form.action === 'written' || form.action === 'planned'
+  )
+
   return [
     input.dryRun
       ? `- Menus to import: ${menus.length}`
       : `- Menus imported: ${menus.length}`,
     `- Footer area: ${footer}`,
+    input.dryRun
+      ? `- Forms to import: ${forms.length}`
+      : `- Forms imported: ${forms.length}`,
   ]
 }
 
@@ -246,6 +268,53 @@ function footerSection(footer: AreaResult | undefined): string[] {
     ''
   )
   lines.push(...pageLines(footer), '')
+
+  return lines
+}
+
+function formSection(forms: FormResult[]): string[] {
+  const lines = ['## Forms', '']
+
+  if (forms.length === 0) {
+    lines.push('No forms were found.', '')
+
+    return lines
+  }
+
+  const count = (kind: string) =>
+    forms.filter((form) => form.kind === kind).length
+
+  lines.push(
+    `${forms.length} forms (${count('Contact Form 7')} Contact Form 7, ${count('Elementor form')} Elementor).`,
+    '',
+    'The site needs the `@plutocms/forms` layer on the Git CMS (or `@plutocms/supabase-forms` on Supabase) to show and receive these forms.',
+    ''
+  )
+
+  for (const form of forms) {
+    const id =
+      form.wordpressId === undefined ? '' : ` (WordPress ${form.wordpressId})`
+
+    lines.push(`### ${form.handle}`, '')
+    lines.push(
+      `"${form.title}"${id} from ${form.source}, ${form.action}${form.reason ? `: ${form.reason}` : ''}, ${form.fields} ${form.fields === 1 ? 'field' : 'fields'}. File: \`content/forms/${form.handle}.md\`.`,
+      ''
+    )
+
+    if (form.recipients) {
+      lines.push(`- Recipients: ${form.recipients}`)
+    }
+
+    if (form.recipientsNote) {
+      lines.push(`- Recipients to set: ${form.recipientsNote}`)
+    }
+
+    for (const entry of form.notes) {
+      lines.push(`- ${entry}`)
+    }
+
+    lines.push('')
+  }
 
   return lines
 }
@@ -394,6 +463,7 @@ export function buildReport(input: ReportInput): string {
   lines.push(
     ...menuSection(input.menus),
     ...footerSection(input.footer),
+    ...formSection(input.forms),
     ...headerSection(input.headers, input.menus.main)
   )
 

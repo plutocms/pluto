@@ -119,6 +119,11 @@ export interface SiteContext {
   menus: Map<string, MenuLink[]>
 }
 
+export interface FormRefs {
+  shortcode: (code: string) => string | undefined
+  elementor: (elementId: string) => string | undefined
+}
+
 export interface ConvertContext {
   kit: Kit
   report: PageReport
@@ -127,6 +132,7 @@ export interface ConvertContext {
   baseUrl: string
   fonts: Map<string, Set<string>>
   site?: SiteContext
+  forms?: FormRefs
 }
 
 export function emptyReport(): PageReport {

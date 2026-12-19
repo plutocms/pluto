@@ -6,14 +6,21 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { parsePlutoBlocks } from '../../../core/server/utils/pluto-blocks'
 import { parseBlocks } from '../../../core/shared/utils/blocks/parse'
+import { plutoFormFields } from '../../../layers/addons/forms/shared/utils/forms-fields'
 import { parseMarkdownFile } from '../src/files'
 import { runImport } from '../src/import'
-import { PNG, SITE } from './fixtures'
+import { FORMS_SITE, PNG, SITE } from './fixtures'
 
 const KIT = join(
   import.meta.dirname,
   '../../../layers/addons/blocks/app/components/content'
+)
+
+const FORM_KIT = join(
+  import.meta.dirname,
+  '../../../layers/addons/forms/app/components/content'
 )
 
 const kebab = (name: string) =>
@@ -22,15 +29,18 @@ const kebab = (name: string) =>
 const camel = (name: string) =>
   name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase())
 
-async function kitBlocks(): Promise<Map<string, Set<string>>> {
+async function kitBlocks(
+  dir = KIT,
+  pattern = /^Block[A-Z]\w*\.vue$/
+): Promise<Map<string, Set<string>>> {
   const blocks = new Map<string, Set<string>>()
 
-  for (const file of await readdir(KIT)) {
-    if (!/^Block[A-Z]\w*\.vue$/.test(file)) {
+  for (const file of await readdir(dir)) {
+    if (!pattern.test(file)) {
       continue
     }
 
-    const source = await readFile(join(KIT, file), 'utf8')
+    const source = await readFile(join(dir, file), 'utf8')
     const body = /interface Props \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
     const props = [...body.matchAll(/^ {2}(\w+)\??:/gm)].map(
       (match) => match[1]!
@@ -210,5 +220,204 @@ describe('the generated pages parse with the block parser of core', () => {
         'block-video',
       ].sort()
     )
+  })
+})
+
+describe('the generated forms and the pages that embed them', () => {
+  let formsRoot: string
+  let formKit: Map<string, Set<string>>
+  let forms: Record<string, string>
+  let pages: Record<string, string>
+
+  beforeAll(async () => {
+    formKit = await kitBlocks(FORM_KIT, /^(?:Form[A-Z]\w*|PlutoForm)\.vue$/)
+    formsRoot = await mkdtemp(join(tmpdir(), 'pluto-wordpress-forms-output-'))
+
+    const input = join(formsRoot, 'export.xml')
+
+    await writeFile(input, FORMS_SITE)
+    await runImport({
+      input,
+      out: join(formsRoot, 'project'),
+      media: false,
+      now: () => new Date('2026-11-16T10:00:00Z'),
+    })
+
+    const read = async (dir: string) =>
+      Object.fromEntries(
+        await Promise.all(
+          (await readdir(join(formsRoot, 'project/content', dir))).map(
+            async (file) => [
+              file.replace(/\.md$/, ''),
+              parseMarkdownFile(
+                await readFile(
+                  join(formsRoot, 'project/content', dir, file),
+                  'utf8'
+                )
+              ).body,
+            ]
+          )
+        )
+      ) as Record<string, string>
+
+    forms = await read('forms')
+    pages = await read('pages')
+  })
+
+  afterAll(async () => {
+    await rm(formsRoot, { recursive: true, force: true })
+  })
+
+  it('finds the form blocks of the forms layer', () => {
+    expect([...formKit.keys()].sort()).toEqual([
+      'form-checkbox',
+      'form-consent',
+      'form-hidden',
+      'form-input',
+      'form-radio',
+      'form-select',
+      'form-submit',
+      'form-textarea',
+      'pluto-form',
+    ])
+  })
+
+  it('writes form bodies of form-* blocks only, with props that the blocks declare', () => {
+    expect(Object.keys(forms).sort()).toEqual([
+      'contact-form-1',
+      'newsletter',
+      'quote-request',
+    ])
+
+    for (const [handle, body] of Object.entries(forms)) {
+      const names: string[] = []
+
+      walk(parseBlocks(body).blocks, (block) => {
+        if (block.kind === 'raw') {
+          throw new Error(`${handle}: a block fell back to raw text`)
+        }
+
+        if (block.kind !== 'component') {
+          return
+        }
+
+        names.push(block.name)
+        expect(block.name, `${handle}: ${block.name}`).toMatch(/^form-/)
+        expect(formKit.has(block.name)).toBe(true)
+
+        for (const key of block.propOrder) {
+          expect(
+            formKit.get(block.name)!.has(camel(key)),
+            `${block.name} declares the prop ${key}`
+          ).toBe(true)
+        }
+      })
+
+      expect(names.length, handle).toBeGreaterThan(1)
+      expect(names.at(-1)).toBe('form-submit')
+    }
+  })
+
+  it('writes pages that hold the kit blocks and pluto-form, with props that they declare', () => {
+    const embeds: string[] = []
+
+    for (const [path, body] of Object.entries(pages)) {
+      walk(parseBlocks(body).blocks, (block) => {
+        if (block.kind !== 'component') {
+          return
+        }
+
+        const props =
+          block.name === 'pluto-form' ? formKit.get('pluto-form') : kit.get(block.name)
+
+        expect(props, `${path}: ${block.name} is a known block`).toBeDefined()
+
+        if (block.name === 'pluto-form') {
+          embeds.push(String(block.props.form))
+        }
+
+        for (const key of block.propOrder) {
+          expect(
+            props!.has(camel(key)),
+            `${path}: ${block.name} declares the prop ${key}`
+          ).toBe(true)
+        }
+      })
+    }
+
+    expect(embeds.sort()).toEqual([
+      'contact-form-1',
+      'newsletter',
+      'quote-request',
+    ])
+  })
+
+  it('has no pluto-form that points to a form that is not written', () => {
+    for (const body of Object.values(pages)) {
+      for (const match of body.matchAll(/::pluto-form\{form="([^"]+)"\}/g)) {
+        expect(Object.keys(forms)).toContain(match[1])
+      }
+    }
+  })
+
+  it('gives the fields of the old Contact Form 7 form through the forms layer', async () => {
+    const { fields, submitLabel } = plutoFormFields(
+      await parsePlutoBlocks(forms['contact-form-1']!)
+    )
+
+    expect(submitLabel).toBe('Send it')
+    expect(fields.map((field) => [field.name, field.type, field.label])).toEqual([
+      ['your_name', 'text', 'Your name'],
+      ['your_email', 'email', 'Your email'],
+      ['your_subject', 'text', 'Subject'],
+      ['your_message', 'textarea', 'Your message'],
+      ['topic', 'select', 'Topic'],
+      ['consent', 'consent', 'I accept the privacy policy'],
+    ])
+    expect(fields[0]).toMatchObject({ required: true })
+    expect(fields[2]).toMatchObject({
+      placeholder: 'What is it about?',
+      maxLength: 80,
+    })
+    expect(fields[3]).toMatchObject({ minLength: 10, maxLength: 500, rows: 6 })
+    expect(fields[4]!.options).toEqual([
+      { value: 'sales', label: 'Sales' },
+      { value: 'support', label: 'Support' },
+    ])
+    expect(fields[5]).toMatchObject({ required: true, link: '/privacy' })
+  })
+
+  it('gives the fields of the Elementor form through the forms layer', async () => {
+    const { fields, submitLabel } = plutoFormFields(
+      await parsePlutoBlocks(forms['quote-request']!)
+    )
+
+    expect(submitLabel).toBe('Get a quote')
+    expect(fields.map((field) => [field.name, field.type])).toEqual([
+      ['name', 'text'],
+      ['email', 'email'],
+      ['service', 'select'],
+      ['message', 'textarea'],
+      ['terms', 'consent'],
+    ])
+    expect(fields[0]).toMatchObject({ width: 'half', required: true })
+    expect(fields[2]!.options).toEqual([
+      { value: 'web', label: 'Website' },
+      { value: 'shop', label: 'Shop' },
+      { value: 'Other', label: 'Other' },
+    ])
+    expect(fields[3]).toMatchObject({ rows: 6 })
+  })
+
+  it('gives every written field a valid name', async () => {
+    for (const body of Object.values(forms)) {
+      const { fields } = plutoFormFields(await parsePlutoBlocks(body))
+
+      expect(new Set(fields.map((field) => field.name)).size).toBe(fields.length)
+
+      for (const field of fields) {
+        expect(field.name).toMatch(/^[a-z][a-z0-9_]{0,39}$/)
+      }
+    }
   })
 })

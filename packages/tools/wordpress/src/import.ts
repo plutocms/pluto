@@ -1,6 +1,8 @@
+import type { ElementorScope, PlannedForm } from './forms'
 import type { MenuPlan, SourceMenu } from './menus'
 import type {
   AreaResult,
+  FormResult,
   HeaderSummary,
   MediaSummary,
   MenuResult,
@@ -28,6 +30,7 @@ import {
   serializeMarkdownFile,
   writeFileDeep,
 } from './files'
+import { formRefs, planForms } from './forms'
 import { serializeBlocks } from './mdc'
 import { importMedia } from './media'
 import { menuNodes, readMenus } from './menus'
@@ -60,6 +63,7 @@ export interface ImportResult {
   pages: PageResult[]
   menus: MenuResult[]
   footer?: AreaResult
+  forms: FormResult[]
   headers: HeaderSummary[]
   others: OtherItem[]
   media: MediaSummary
@@ -95,6 +99,7 @@ interface Source {
   menus: MenuPlan
   footer?: SourceFooter
   headers: HeaderSummary[]
+  formPosts: WxrPost[]
   attachments: Map<number, Attachment>
   baseUrl: string
   pages: SourcePage[]
@@ -102,6 +107,11 @@ interface Source {
 }
 
 const SKIPPED_STATUSES = new Set(['trash', 'auto-draft'])
+
+const OTHER_FORMS: Record<string, string> = {
+  wpforms: 'WPForms forms',
+  ninja_forms: 'Ninja Forms forms',
+}
 
 function parseElements(
   source: string | undefined
@@ -161,6 +171,7 @@ function readPageJson(source: string, input: string): Source {
     siteTitle: '',
     menus: { menus: [], empty: [] },
     headers: [],
+    formPosts: [],
     attachments: new Map(),
     baseUrl: '',
     pages,
@@ -219,10 +230,32 @@ function readWxrSource(xml: string): Source {
   const pages: SourcePage[] = []
   const others: OtherItem[] = []
   const templates: { post: WxrPost; elements: ElementorElement[] }[] = []
+  const formPosts: WxrPost[] = []
   let footer: SourceFooter | undefined
 
   for (const post of wxr.posts) {
     if (isKit(post) || post.type === 'attachment') {
+      continue
+    }
+
+    if (post.type === 'wpcf7_contact_form') {
+      formPosts.push(post)
+
+      continue
+    }
+
+    const otherForm = OTHER_FORMS[post.type]
+
+    if (otherForm) {
+      if (!SKIPPED_STATUSES.has(post.status)) {
+        others.push({
+          kind: otherForm,
+          title: post.title,
+          detail:
+            'not imported. Only Contact Form 7 and Elementor forms are read.',
+        })
+      }
+
       continue
     }
 
@@ -357,6 +390,7 @@ function readWxrSource(xml: string): Source {
     menus,
     footer,
     headers,
+    formPosts,
     attachments,
     baseUrl: wxr.baseUrl,
     pages,
@@ -420,15 +454,19 @@ interface Claim {
 function claimOf(
   existing: string | undefined,
   id: number | undefined,
-  options: { force?: boolean; dryRun: boolean }
+  options: { force?: boolean; dryRun: boolean },
+  source?: string
 ): Claim {
   if (existing !== undefined && !options.force) {
-    const known = (
-      parseMarkdownFile(existing).frontmatter.wordpress as
-        | { id?: unknown }
-        | undefined
-    )?.id
-    const same = id === undefined ? true : known === id
+    const known = parseMarkdownFile(existing).frontmatter.wordpress as
+      | { id?: unknown; source?: unknown }
+      | undefined
+    const same =
+      id !== undefined
+        ? known?.id === id
+        : source !== undefined
+          ? known?.source === source
+          : true
 
     return {
       action: same ? 'skipped' : 'conflict',
@@ -440,6 +478,10 @@ function claimOf(
   }
 
   return { action: options.dryRun ? 'planned' : 'written', write: true }
+}
+
+function scopeOf(page: SourcePage): string {
+  return String(page.id ?? page.path)
 }
 
 /** Reads a WordPress export (a WXR file) or an Elementor page JSON and writes a Pluto project. */
@@ -465,6 +507,58 @@ export async function runImport(options: ImportOptions): Promise<ImportResult> {
     logo: source.logo,
     year: now().getFullYear(),
     menus: siteMenus(source.menus),
+  }
+
+  const scopes: ElementorScope[] = [
+    ...source.pages.map((page) => ({
+      scope: scopeOf(page),
+      title: page.title,
+      elements: page.elements,
+    })),
+    ...(source.footer
+      ? [
+          {
+            scope: String(source.footer.id),
+            title: source.footer.title || 'Footer',
+            elements: source.footer.elements,
+          },
+        ]
+      : []),
+  ]
+  const planned = planForms({
+    posts: source.formPosts,
+    scopes,
+    site: { title: source.siteTitle, baseUrl: source.baseUrl },
+  })
+  const forms: FormResult[] = []
+  const formWrites: { form: PlannedForm; file: string }[] = []
+
+  for (const form of planned) {
+    const file = join(options.out, 'content/forms', `${form.handle}.md`)
+    const claim = claimOf(
+      await readIfExists(file),
+      form.wordpress.id,
+      { force: options.force, dryRun },
+      form.wordpress.source
+    )
+
+    forms.push({
+      handle: form.handle,
+      title: form.title,
+      kind: form.kind,
+      source: form.source,
+      wordpressId: form.wordpress.id,
+      action: claim.action,
+      reason: claim.reason,
+      fields: form.fields,
+      recipients: form.recipients,
+      recipientsNote: form.recipientsNote,
+      notes: form.notes,
+    })
+
+    if (claim.write) {
+      formWrites.push({ form, file })
+    }
   }
 
   for (const page of source.pages) {
@@ -506,6 +600,7 @@ export async function runImport(options: ImportOptions): Promise<ImportResult> {
       baseUrl: source.baseUrl,
       fonts,
       site,
+      forms: formRefs(planned, scopeOf(page)),
     }
     const nodes = convertElements(ctx, page.elements)
 
@@ -549,6 +644,7 @@ export async function runImport(options: ImportOptions): Promise<ImportResult> {
         baseUrl: source.baseUrl,
         fonts,
         site,
+        forms: formRefs(planned, String(source.footer.id)),
       }
       const nodes = convertElements(ctx, source.footer.elements)
 
@@ -669,6 +765,29 @@ ${body}
     written.push(file)
   }
 
+  for (const { form, file } of formWrites) {
+    if (dryRun) {
+      continue
+    }
+
+    const body = serializeBlocks(form.nodes)
+    const text = serializeMarkdownFile(
+      {
+        title: form.title,
+        slug: form.handle,
+        recipients: form.recipients,
+        subject: form.subject,
+        successMessage: form.successMessage,
+        redirect: form.redirect,
+        wordpress: form.wordpress,
+      },
+      body ? `\n${body}\n` : ''
+    )
+
+    await writeFileDeep(file, text)
+    written.push(file)
+  }
+
   const theme =
     source.kit.theme.colors.primary || source.kit.theme.fonts.heading
       ? cleanTheme(source.kit.theme)
@@ -690,6 +809,7 @@ ${body}
       main: source.menus.main,
     },
     footer,
+    forms,
     headers: source.headers,
   })
 
@@ -711,6 +831,7 @@ ${body}
     pages: results,
     menus,
     footer,
+    forms,
     headers: source.headers,
     others: source.others,
     media,
