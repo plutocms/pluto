@@ -3,8 +3,9 @@
 `@plutocms/wordpress` (`packages/tools/wordpress`) is a Node CLI. It imports the Elementor landing
 pages of a WordPress site into a Pluto Git CMS project. Each page becomes `content/pages/<path>.md`
 with a body of `@plutocms/blocks` blocks (see the blocks-kit skill, "MDC rules for an importer"). It
-also imports the WordPress menus (`content/menus/<handle>.md`) and the Elementor footer
-(`content/areas/footer.md`). See "Menus", "The footer area" and "The header" below.
+also imports the WordPress menus (`content/menus/<handle>.md`), the Elementor footer
+(`content/areas/footer.md`) and the forms (`content/forms/<handle>.md`). See "Menus", "The footer area",
+"The header" and "Forms" below.
 The bin is `pluto-wordpress`. It is plain TypeScript, built with tsdown, with no Nuxt. It is not a
 layer.
 
@@ -34,11 +35,14 @@ pluto-wordpress import <file.xml|page.json> [--out <dir>] [--dry-run] [--no-medi
 - `src/pages.ts`: paths, description, publish date, `rewriteMedia`.
 - `src/menus.ts`: `readMenus(wxr, paths, imported, headerMenu)` (the menu trees and the `main` choice) and
   `menuNodes(tree)` (the `menu-item` blocks).
+- `src/forms.ts`: `planForms` (finds, converts and names the forms), `convertCf7` and `scanTags` (the Contact Form 7
+  template), `convertElementorForm`, `formRefs` (how a page finds the form of an embed), `splitEmbeds` (a text
+  split at its form paragraph) and `formEmbed` (the `pluto-form` block).
 - `src/templates.ts`: `templateKind(post)` (header or footer), `widgetCounts`, `navMenuOf` (the header and
   footer templates).
 - `src/files.ts`: the frontmatter file format (the same as the Git CMS, with the `yaml` package).
 - `src/report.ts`: `buildReport(input)`. The text of `pluto-import-report.md`.
-- `src/types.ts`: `BlockNode`, `ConvertContext`, `PageReport`, `Kit`.
+- `src/types.ts`: `BlockNode`, `ConvertContext` (with `forms`, the `FormRefs` of the page), `PageReport`, `Kit`.
 - Tests in `test/`: synthetic files only (`fixtures.ts`), no network. `output.test.ts` parses the
   generated pages with `parseBlocks` of core and checks the names and the props against the
   `Block*.vue` files of the blocks layer.
@@ -60,14 +64,18 @@ type }`). Any other file is a WXR.
 3. **Paths.** The slug of the page, with the slugs of its parents (`about/team`). The front page
    (`wp:page_on_front` of the channel, else the page with the slug `home`) is `home`. A second page
    with the same path gets `-<id>`.
-4. **Decide.** For each page, before it is converted: a file with the same `wordpress.id` is
+4. **Forms.** Before any page is converted: plan every form (Contact Form 7 posts, then the Elementor `form`
+   widgets of the pages and of the footer), give each a handle, and decide it (see "Forms"), so an embed knows
+   the handles. A form is decided even when its page is skipped.
+5. **Decide.** For each page, before it is converted: a file with the same `wordpress.id` is
    skipped, a file that is not from this page is a conflict (not written), unless `--force`.
-5. **Convert** each page that will be written, into block nodes, with a report for the page.
-6. **Media.** The images of the pages that will be written, unless `--no-media` or `--dry-run`.
-7. **Menus and footer.** Decide and convert the same way: a file with the same `wordpress.id` is
+6. **Convert** each page that will be written, into block nodes, with a report for the page. A form embed
+   becomes `pluto-form` here.
+7. **Media.** The images of the pages that will be written, unless `--no-media` or `--dry-run`.
+8. **Menus and footer.** Decide and convert the same way: a file with the same `wordpress.id` is
    skipped, another file is a conflict, unless `--force`. The footer images join the media step.
-8. **Write** the pages, the footer, the menus, `pluto-import/theme.json` (when the file has a kit) and
-   the report.
+9. **Write** the pages, the footer, the menus, the forms, `pluto-import/theme.json` (when the file has a kit)
+   and the report.
 
 `--dry-run` converts and reports, and writes nothing. It downloads nothing. It prints the plan, the
 report and the theme snippet.
@@ -153,7 +161,8 @@ padding gets `padding="none"`, because the default of the block is `lg`.
 | `divider`                  | `block-divider`                 | `line`, `color`, `thickness`, `width`, `align`, `spacing`.                                                                                                                                                                                               |
 | `spacer`                   | `block-spacer`                  | `size` is the exact length in px (the block takes a length, so there is no rounding). The default is 50 px.                                                                                                                                              |
 | `html`                     | raw HTML                        | Blank lines inside are removed, so the HTML stays one block. `<style>` and `<script>` blocks are dropped (report note: CSS/JS from an HTML widget was not imported). The renderer removes iframes and forms (a report line).                             |
-| `shortcode`                | a placeholder `block-text`      | `Not imported: the shortcode ...`. A report line.                                                                                                                                                                                                        |
+| `shortcode`                | a placeholder `block-text`      | `Not imported: the shortcode ...`. A report line. A `[contact-form-7 ...]` of a form in the export is a `pluto-form` block instead.                                                                                                                       |
+| `form` (Elementor Pro)      | `pluto-form`                    | The widget is a form of its own (see "Forms"). The block has `form="<handle>"`.                                                                                                                                                                         |
 | `navigation-menu`, `nav-menu` | `block-icon-list` + items    | The `menu` setting is the slug of a menu in the export. The list has the top-level items as links, with the icon `i-lucide-chevron-right`. Sub-items are left out (a note). A menu that is not in the export gives a placeholder, like any unknown widget. |
 | `site-logo`, `theme-site-logo` | `block-image`               | The image of `custom_image`, else the logo attachment of the export (`_wp_attachment_context` `custom-logo`), else a `block-heading` with the site title (a note). It links to `/`. |
 | `site-title`, `theme-site-title` | `block-heading`           | The title of the WXR channel. `level` from `header_size` (default 2). |
@@ -161,7 +170,8 @@ padding gets `padding="none"`, because the default of the block is `lg`.
 | `menu-anchor`              | nothing                         | Counted as an unknown widget.                                                                                                                                                                                                                            |
 | any other widget           | a placeholder `block-text`      | `Not imported: the Elementor widget "name"`. Pro widgets and add-on widgets too. A report line.                                                                                                                                                          |
 
-A shortcode in the text of a `text-editor` stays in the text, and the report lists it.
+A shortcode in the text of a `text-editor` stays in the text, and the report lists it. The exception is a paragraph that
+is only a `[contact-form-7 ...]` of a form in the export: the text splits there (see "Forms").
 
 ## Menus
 
@@ -190,6 +200,73 @@ counted by `serializeBlocks`.
   menu with no item cannot be `main`. The other menus keep the slugified name (a clash gets `-2`). The
   report says the choice and its reason, and, when the header widget uses another menu, how to swap the
   files.
+
+## Forms
+
+The target is the Git CMS, with the forms layer (see the forms skill): `content/forms/<handle>.md`. The
+frontmatter is `title`, `slug` (the handle), `recipients`, `subject`, `successMessage`, `redirect` (when set)
+and `wordpress: { id, source }`. The body is `form-*` blocks only. The forms layer sets the retention (the default
+is 180 days), so the file has no `retentionDays`. A page shows a form with `::pluto-form{form="<handle>"}`.
+
+- **Contact Form 7.** Each `wpcf7_contact_form` post that is not in the trash is a form.
+  `wordpress` is `{ id: <post id>, source: contact-form-7 }`. The handle is the slug of the post, else the slug of
+  the title (a clash gets `-2`).
+  - **The template** (`_form`): `scanTags` reads `[type* name options "values"]` (a quoted value can hold a
+    bracket) and the closing tag `[/acceptance]`. `text`, `email`, `tel`, `url`, `number`, `range` (a number, no
+    slider) and `date` give `form-input` with that `type`. `textarea` gives `form-textarea` (`x5` is `rows`).
+    `select` gives `form-select`, `radio` gives `form-radio`. `checkbox` with one option gives `form-checkbox`. With
+    more options it gives one `form-checkbox` for each (`<name>_<n>`, labelled `Group: Option`, a note: Pluto has no
+    multi-choice field). `acceptance` gives `form-consent` (`optional` gives `required=false`, the first link of its text
+    gives `link` as a path). `hidden` gives `form-hidden`. `submit` gives `form-submit`.
+  - **Options.** `*` is `required`. `placeholder` and `watermark` make the first quoted value the `placeholder`
+    (without them it is a default value, which is not kept, a note). `min:` and `max:` (a number field),
+    `minlength:` and `maxlength:` are kept. `include_blank` is nothing (the Pluto select always has an empty
+    choice). `first_as_label` makes the first option the `placeholder`. `multiple` is a note (the Pluto select takes
+    one value). A value "Label|value" is `value|Label` for Pluto, because the options of the blocks put the value first.
+  - **Dropped, with a note:** `file`, `quiz`, `captchac`, `captchar`, `recaptcha`, `turnstile`, `honeypot`, `count`, and
+    any add-on tag. The spam protection of Pluto is built in. `[response]` is skipped with no note.
+  - **Labels.** The text of the enclosing `<label>`, else the text before the tag in its paragraph (it stops at a
+    paragraph tag, a blank line or the tag before), else (for `acceptance`) the text after it, else the name made readable
+    (`your-name` is "Your name"). `(required)`, `(optional)`, a trailing `*` and a trailing `:` are removed. A text of
+    more than 100 characters is not a label: it becomes `help` and the label comes from the name. A name becomes a
+    Pluto name (`your-name` is `your_name`), which stays unique in the form.
+  - **The mail** (`_mail`, PHP-serialized, read with `unserialize`). `recipient` keeps the plain addresses. A mail-tag
+    such as `[_site_admin_email]` is dropped, and the report asks to set the recipients (`recipientsNote`). `subject`
+    gets `[_site_title]` filled in and the other mail-tags removed (a note). `_messages.mail_sent_ok` is `successMessage`.
+    The mail body is not kept, because Pluto sends every field (a note). An active `_mail_2` (the auto-reply) is a note.
+- **Elementor Pro `form` widget.** Each visible widget of a page or of the footer is a form. `wordpress` is
+  `{ source: elementor:<page id>:<element id> }` (the page path stands in for the id of a page JSON). The title is
+  `form_name`, else `Form (<page title>)` (`New Form`, the default name, counts as no name). The handle is the slug of
+  the title.
+  - **Fields** (`form_fields`): `field_type`, `custom_id` (the name, else `_id`), `field_label`, `placeholder`, `required`,
+    `field_options` (one `Label|value` for each line), `width` (`50` is `half`, another width under 100 is the full width,
+    a note), `rows`, `field_min` and `field_max` (a number), `field_value` (a hidden field), `acceptance_text` (a consent).
+    `text`, `email`, `url`, `tel`, `number`, `date` and `time` (a text field, a note) give `form-input`; `textarea`,
+    `select`, `radio`, `checkbox` (like Contact Form 7), `acceptance` and `hidden` give their block.
+    `button_text` is the label of `form-submit`.
+  - **Dropped, with a note:** `file` and `upload`, `password`, `html`, `recaptcha`, `recaptcha_v3`, `honeypot`, `step` (the fields
+    stay in one form) and any other type.
+  - **Settings.** `email_to` (the same plain-address rule as the mail of Contact Form 7), `email_subject`
+    (`[field id="x"]` is removed, a note), `success_message` and `redirect_to` (a path when it points to the old site;
+    only when `submit_actions` has `redirect` or the list is missing). When `submit_actions` has no `email`, there are no
+    recipients. Another submit action (`webhook`, `mailchimp`) is a note.
+  - **The setting names** come from the Elementor Pro form widget (no source of it is public): see the comment of
+    `convertElementorForm`. Check them again when a real export disagrees.
+- **Embeds.** An Elementor `form` widget becomes `::pluto-form` in place. A `shortcode` widget that is only
+  `[contact-form-7 ...]` does too. The `id` of the shortcode matches the post id, else the start of the `_hash` meta (Contact
+  Form 7 5.8 and later; at least 4 characters), else the `title` attribute matches the title of the post. A form that is
+  not in the export (or is in the trash) keeps the placeholder.
+- **A text-editor with the shortcode.** A paragraph that is only the shortcode (`<p>[contact-form-7 id="..."]</p>`, or a
+  line of its own when the text has no block tag) splits the text: the text before and after stay as
+  `block-text` (the same props), and `pluto-form` sits between them. A shortcode inside a longer paragraph stays in the
+  text, and the report lists it.
+- **Decide.** The form file is `content/forms/<handle>.md`. A file with the same `wordpress.id` (Contact Form 7) or the
+  same `wordpress.source` (Elementor) is skipped. Another file at the path is a conflict, unless `--force`. A dry run
+  writes nothing. A page still embeds the handle of a form that was skipped or is a conflict.
+- **Not imported.** `wpforms` and `ninja_forms` posts go in the "Not imported" list. The tool does not read them.
+- **The report.** A "Forms" section: the counts, a line that the site needs `@plutocms/forms` on the Git CMS (or
+  `@plutocms/supabase-forms` on Supabase), and each form with its source, its recipients, the recipients to set, and the
+  notes (dropped and changed fields, the subject, the mail body).
 
 ## The footer area
 
@@ -303,7 +380,7 @@ has no theme. The block tokens still work, with the defaults of the blocks layer
   responsive values, ignored styles, icons with no match, add-on prefixes (`eael_`, `ha_`,
   `premium_`, `uael_`, `jet_`), images with no alt, and notes;
 - a "Menus" section (the counts, the `main` menu and why, each menu with its items that have no Pluto
-  equivalent), a "Footer area" section (like a page) and a "Header" section;
+  equivalent), a "Footer area" section (like a page), a "Forms" section and a "Header" section;
 - what was not imported, grouped: other footers, saved templates, Elementor posts of other types,
   pages that are not built with Elementor;
 - the images that were not downloaded, with the reason;
@@ -312,7 +389,7 @@ has no theme. The block tokens still work, with the defaults of the blocks layer
 
 ## Not in this version
 
-- Headers, forms, redirects, posts, terms, users.
+- Headers, redirects, posts, terms, users. WPForms and Ninja Forms (listed in the report).
 - A `block-nav` block for the kit: a navigation widget is an icon list until then.
 - A page that is not built with Elementor.
 - A public URL as the input.
@@ -324,6 +401,9 @@ has no theme. The block tokens still work, with the defaults of the blocks layer
 `bun run --cwd packages/tools/wordpress test` runs Vitest: `php`, `wxr`, `theme`, `values`, `icons`,
 `widgets`, `layout`, `mdc`, `media` (a fake `fetch`), `writer` (dry run, re-run, `--force`, media,
 JSON input), `menus` (the trees, the `main` choice, the footer from both template kinds, the header,
-re-runs, the dry run, and `parseBlocks` on every menu and area) and `output` (the generated pages parse with core, and use only the blocks and the props
-of the kit). `typecheck` is `tsc --noEmit`. No test uses the network, and no sample site is in the
+re-runs, the dry run, and `parseBlocks` on every menu and area), `forms` (the Contact Form 7 tags, the Elementor form,
+the plan and the handles, the embeds and the text split, the form files, re-runs, conflicts, `--force`, the dry run and
+the report) and `output` (the generated pages parse with core, and use only the blocks and the props
+of the kit; the forms and the pages that embed them use only `form-*` and `pluto-form` with props that the
+`Form*.vue` files declare, and `plutoFormFields` of the forms layer gives the expected fields). `typecheck` is `tsc --noEmit`. No test uses the network, and no sample site is in the
 repo.

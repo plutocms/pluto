@@ -4,7 +4,7 @@ import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { runImport } from './import'
 
-const HELP = `pluto-wordpress: import Elementor pages, menus and the footer from WordPress into a Pluto project
+const HELP = `pluto-wordpress: import Elementor pages, menus, the footer and forms from WordPress into a Pluto project
 
 Usage:
   pluto-wordpress import <file.xml|page.json> [options]
@@ -43,6 +43,12 @@ function summary(result: ImportResult, dryRun: boolean): string[] {
   if (result.footer) {
     lines.push(
       `  ${result.footer.action.padEnd(8)} footer area${result.footer.reason ? `: ${result.footer.reason}` : ''}`
+    )
+  }
+
+  for (const form of result.forms) {
+    lines.push(
+      `  ${form.action.padEnd(8)} form ${form.handle} (${form.fields} ${form.fields === 1 ? 'field' : 'fields'})${form.reason ? `: ${form.reason}` : ''}`
     )
   }
 

@@ -585,3 +585,164 @@ export const SITE = wxrOf(
   ],
   ''
 )
+
+export const CF7_TEMPLATE = `<label> Your name
+    [text* your-name autocomplete:name] </label>
+
+<label> Your email
+    [email* your-email autocomplete:email] </label>
+
+<label> Subject
+    [text* your-subject placeholder "What is it about?" maxlength:80] </label>
+
+<label> Your message (optional)
+    [textarea your-message x6 minlength:10 maxlength:500] </label>
+
+<label> Topic
+    [select* topic include_blank "Sales|sales" "Support|support"] </label>
+
+[acceptance consent] I accept the <a href="https://old.example.test/privacy/">privacy policy</a> [/acceptance]
+
+[submit "Send it"]`
+
+export const CF7_HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+
+export const ELEMENTOR_FORM = {
+  form_name: 'Quote request',
+  form_fields: [
+    {
+      _id: 'a1',
+      custom_id: 'name',
+      field_type: 'text',
+      field_label: 'Name',
+      placeholder: 'Your name',
+      required: 'true',
+      width: '50',
+    },
+    {
+      _id: 'a2',
+      custom_id: 'email',
+      field_type: 'email',
+      field_label: 'Email',
+      required: 'true',
+      width: '50',
+    },
+    {
+      _id: 'a3',
+      custom_id: 'service',
+      field_type: 'select',
+      field_label: 'Service',
+      field_options: 'Website|web\nShop|shop\nOther',
+      required: 'true',
+    },
+    {
+      _id: 'a4',
+      custom_id: 'message',
+      field_type: 'textarea',
+      field_label: 'Message',
+      rows: '6',
+    },
+    {
+      _id: 'a5',
+      custom_id: 'brief',
+      field_type: 'upload',
+      field_label: 'Brief',
+    },
+    {
+      _id: 'a6',
+      custom_id: 'terms',
+      field_type: 'acceptance',
+      acceptance_text:
+        'I accept the <a href="https://old.example.test/terms/">terms</a>',
+      required: 'true',
+    },
+    { _id: 'a7', custom_id: 'step1', field_type: 'step' },
+    { _id: 'a8', custom_id: 'trap', field_type: 'honeypot' },
+  ],
+  button_text: 'Get a quote',
+  submit_actions: ['email', 'redirect', 'webhook'],
+  email_to: 'sales@old.example.test',
+  email_subject: 'New quote from [field id="name"]',
+  success_message: 'Thanks, we will call you.',
+  redirect_to: 'https://old.example.test/thanks/',
+}
+
+function page(
+  id: number,
+  title: string,
+  slug: string,
+  elements: ElementorElement[]
+): PostInput {
+  return {
+    id,
+    type: 'page',
+    title,
+    slug,
+    meta: {
+      _elementor_data: JSON.stringify([
+        { id: `c${id}`, elType: 'container', settings: {}, elements },
+      ]),
+    },
+  }
+}
+
+export const FORMS_POSTS: PostInput[] = [
+  {
+    id: 5,
+    type: 'wpcf7_contact_form',
+    title: 'Contact form 1',
+    slug: 'contact-form-1',
+    meta: {
+      _form: CF7_TEMPLATE,
+      _hash: CF7_HASH,
+      _mail: phpSerialize({
+        active: true,
+        subject: '[_site_title] "[your-subject]"',
+        recipient: 'hello@old.example.test, [_site_admin_email]',
+        body: 'From: [your-name]',
+      }),
+      _messages: phpSerialize({ mail_sent_ok: 'Thank you for your message.' }),
+    },
+  },
+  {
+    id: 6,
+    type: 'wpcf7_contact_form',
+    title: 'Newsletter',
+    slug: 'newsletter',
+    meta: {
+      _form: '[email* your-email]\n[submit "Join"]',
+      _mail: phpSerialize({
+        subject: 'New subscriber',
+        recipient: 'news@old.example.test',
+      }),
+    },
+  },
+  {
+    id: 7,
+    type: 'wpcf7_contact_form',
+    title: 'Old form',
+    slug: 'old-form',
+    status: 'trash',
+    meta: { _form: '[text name]' },
+  },
+  { id: 30, type: 'wpforms', title: 'WPForms contact', slug: 'wpforms-contact' },
+  { id: 31, type: 'ninja_forms', title: 'Ninja contact', slug: 'ninja' },
+  page(20, 'Contact', 'contact', [
+    widget('heading', { title: 'Contact us' }),
+    widget('text-editor', {
+      editor: `<p>Write to us.</p>\n<p>[contact-form-7 id="${CF7_HASH.slice(0, 7)}" title="Contact form 1"]</p>\n<p>We answer in a day.</p>`,
+    }),
+  ]),
+  page(21, 'Quote', 'quote', [
+    widget('shortcode', { shortcode: '[contact-form-7 id="6" title="Newsletter"]' }),
+    { ...widget('form', ELEMENTOR_FORM), id: 'f1' },
+    widget('text-editor', {
+      editor: '<p>Call us [contact-form-7 id="5"] now.</p>',
+    }),
+  ]),
+  page(22, 'Lost', 'lost', [
+    widget('shortcode', { shortcode: '[contact-form-7 id="999" title="Gone"]' }),
+  ]),
+]
+
+export const FORMS_SITE = wxrOf(FORMS_POSTS, '')

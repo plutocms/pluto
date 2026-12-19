@@ -1,5 +1,6 @@
 import type { BlockNode, ConvertContext, ElementorElement } from './types'
 import type { Settings } from './values'
+import { formEmbed, splitEmbeds } from './forms'
 import { escapeInline, htmlToInline, htmlToMarkdown, stripTags } from './html'
 import { DEFAULT_ICON, mapIcon, networkOf } from './icons'
 import { imageWidth } from './image-size'
@@ -30,7 +31,8 @@ import {
 type Handler = (
   ctx: ConvertContext,
   settings: Settings,
-  type: string
+  type: string,
+  element: ElementorElement
 ) => BlockNode[]
 
 const DANGEROUS_HTML = /<(?:iframe|form|object|embed)\b/i
@@ -185,25 +187,31 @@ const heading: Handler = (ctx, s) => {
 }
 
 const textEditor: Handler = (ctx, s) => {
-  const markdown = richText(ctx, s.editor)
+  const html = text(s.editor)
+  const pieces = html && ctx.forms ? splitEmbeds(html, ctx.forms) : [html ?? '']
+  const parts = pieces.map((piece) =>
+    typeof piece === 'string' ? richText(ctx, piece) : piece
+  )
 
-  if (!markdown) {
+  if (parts.every((part) => part === '')) {
     return []
   }
 
   readTypography(ctx, s)
 
-  return [
-    node(
-      'block-text',
-      {
-        size: snapFontSize(ctx, 'text', s, TEXT_SCALE),
-        align: alignOf(s.align),
-        color: colorOf(ctx, s, 'text_color'),
-      },
-      { text: markdown }
-    ),
-  ]
+  const props = {
+    size: snapFontSize(ctx, 'text', s, TEXT_SCALE),
+    align: alignOf(s.align),
+    color: colorOf(ctx, s, 'text_color'),
+  }
+
+  return parts.flatMap((part) => {
+    if (typeof part !== 'string') {
+      return [formEmbed(part.handle)]
+    }
+
+    return part ? [node('block-text', { ...props }, { text: part })] : []
+  })
 }
 
 function imageNode(
@@ -663,10 +671,21 @@ const htmlWidget: Handler = (ctx, s) => {
 
 const shortcode: Handler = (ctx, s) => {
   const code = text(s.shortcode) ?? ''
+  const handle = ctx.forms?.shortcode(code)
+
+  if (handle) {
+    return [formEmbed(handle)]
+  }
 
   note(ctx.report.shortcodes, code)
 
   return placeholder(ctx, `shortcode ${code}`, `the shortcode \`${code}\``)
+}
+
+const form: Handler = (ctx, _s, type, element) => {
+  const handle = ctx.forms?.elementor(element.id ?? '')
+
+  return handle ? [formEmbed(handle)] : unknownWidget(ctx, type)
 }
 
 const NAV_ICON = 'i-lucide-chevron-right'
@@ -810,6 +829,7 @@ const HANDLERS: Record<string, Handler> = {
   spacer,
   html: htmlWidget,
   shortcode,
+  form,
 }
 
 const SILENT = new Set(['menu-anchor'])
@@ -825,7 +845,7 @@ export function widgetNodes(
   const handler = HANDLERS[type]
 
   if (handler) {
-    return handler(ctx, element.settings ?? {}, type)
+    return handler(ctx, element.settings ?? {}, type, element)
   }
 
   return unknownWidget(ctx, type)
