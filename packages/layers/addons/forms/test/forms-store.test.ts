@@ -6,7 +6,7 @@ import {
   createStorageFormStore,
   registerFormStore,
 } from '../server/utils/forms-store'
-import { describeFormStoreContract } from './store-contract'
+import { describeFormStoreContract } from '../testing/store-contract'
 
 describeFormStoreContract('the storage store', () =>
   createStorageFormStore(createStorage({ driver: memory() }))

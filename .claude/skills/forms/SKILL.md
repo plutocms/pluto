@@ -45,8 +45,9 @@ spam protection is built in (Cloudflare Turnstile is optional).
 - `i18n/locales/{en,pt-BR}.json`: the namespace `forms` and `content.form`.
 - Tests in `test/`: `forms-fields`, `forms-validate`, `forms-spam`, `forms-submit`, `forms-mail`,
   `forms-public`, `forms-purge-csv`, `forms-define`, `forms-store`, `forms-blocks` (the real parser of
-  core), and `store-contract.ts`. `test/setup.ts` puts the auto-imported shared functions on
-  `globalThis`, as Nitro does.
+  core). `testing/store-contract.ts` (`describeFormStoreContract`) ships in the package, so a backend
+  layer runs it on its store (`@plutocms/forms/testing/store-contract`). `test/setup.ts` puts the
+  auto-imported shared functions on `globalThis`, as Nitro does.
 
 **Imports.** The layer's own `shared/utils` is reached through auto-imports from `app/` and
 `server/`. A relative import of a value breaks the Nitro server build. A type import can be relative.
